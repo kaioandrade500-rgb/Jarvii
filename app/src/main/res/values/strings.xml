@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Jarvis</string>
+    <string name="a11y_desc">Permite que o Jarvis leia a tela e toque, digite e role para executar seus comandos de voz.</string>
+</resources>
