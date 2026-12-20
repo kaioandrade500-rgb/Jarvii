@@ -11,9 +11,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-/** Cérebro do Jarvis: laço de agente com a API de mensagens do Claude e uso de ferramentas. */
+/** Cérebro do Jarvis: laço de agente com a API do Google Gemini (plano grátis) e uso de ferramentas. */
 object Agent {
-    private const val MODEL = "claude-sonnet-5-5"
+    private const val MODEL = "gemini-flash-latest"
     private const val MAX_STEPS = 15
 
     private val client = OkHttpClient.Builder()
@@ -29,57 +29,75 @@ Regras:
 - Nunca conclua compras, pagamentos, transferências, envio de mensagens a terceiros ou exclusão de dados sem confirmação explícita do usuário: prepare a ação, pare e peça confirmação na resposta final.
 - Se algo falhar duas vezes, explique o problema ao usuário em vez de insistir."""
 
+    private fun declarations(): JSONArray {
+        val out = JSONArray()
+        val defs = Tools.definitions
+        for (i in 0 until defs.length()) {
+            val d = defs.getJSONObject(i)
+            val decl = JSONObject().put("name", d.getString("name")).put("description", d.getString("description"))
+            val schema = d.getJSONObject("input_schema")
+            if (schema.getJSONObject("properties").length() > 0) {
+                val params = JSONObject().put("type", "object").put("properties", schema.getJSONObject("properties"))
+                if (schema.getJSONArray("required").length() > 0) params.put("required", schema.getJSONArray("required"))
+                decl.put("parameters", params)
+            }
+            out.put(decl)
+        }
+        return out
+    }
+
     suspend fun run(ctx: Context, command: String): String = withContext(Dispatchers.IO) {
         val key = Prefs.apiKey(ctx)
         if (key.isBlank()) return@withContext "Configure sua chave de API no aplicativo Jarvis."
-        val messages = JSONArray().put(JSONObject().put("role", "user").put("content", command))
+        val contents = JSONArray().put(
+            JSONObject().put("role", "user")
+                .put("parts", JSONArray().put(JSONObject().put("text", command)))
+        )
         try {
             repeat(MAX_STEPS) {
-                val resp = call(key, messages)
-                val content = resp.getJSONArray("content")
-                messages.put(JSONObject().put("role", "assistant").put("content", content))
-                if (resp.optString("stop_reason") != "tool_use") return@withContext textOf(content)
+                val resp = call(key, contents)
+                val content = resp.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")
+                    ?: return@withContext "Não recebi resposta do Gemini."
+                val parts = content.optJSONArray("parts") ?: JSONArray()
+                contents.put(content)
 
                 val results = JSONArray()
-                for (i in 0 until content.length()) {
-                    val b = content.getJSONObject(i)
-                    if (b.getString("type") == "tool_use") {
-                        val out = Tools.execute(ctx, b.getString("name"), b.getJSONObject("input"))
+                val text = StringBuilder()
+                for (i in 0 until parts.length()) {
+                    val p = parts.getJSONObject(i)
+                    val fc = p.optJSONObject("functionCall")
+                    if (fc != null) {
+                        val name = fc.getString("name")
+                        val out = Tools.execute(ctx, name, fc.optJSONObject("args") ?: JSONObject())
                         results.put(
-                            JSONObject().put("type", "tool_result")
-                                .put("tool_use_id", b.getString("id"))
-                                .put("content", out)
+                            JSONObject().put(
+                                "functionResponse",
+                                JSONObject().put("name", name).put("response", JSONObject().put("result", out))
+                            )
                         )
+                    } else if (p.has("text") && !p.optBoolean("thought", false)) {
+                        text.append(p.getString("text")).append(' ')
                     }
                 }
-                messages.put(JSONObject().put("role", "user").put("content", results))
+                if (results.length() == 0) return@withContext text.toString().trim().ifEmpty { "Pronto." }
+                contents.put(JSONObject().put("role", "user").put("parts", results))
             }
             "Não consegui terminar a tarefa em poucos passos."
         } catch (e: Exception) {
-            "Ocorreu um erro: ${e.message}"
+            val m = e.message.orEmpty()
+            if (m.startsWith("API 429")) "O limite grátis do Gemini foi atingido. Espere um minuto e tente de novo."
+            else "Ocorreu um erro: $m"
         }
     }
 
-    private fun textOf(content: JSONArray): String {
-        val sb = StringBuilder()
-        for (i in 0 until content.length()) {
-            val b = content.getJSONObject(i)
-            if (b.getString("type") == "text") sb.append(b.getString("text")).append(' ')
-        }
-        return sb.toString().trim().ifEmpty { "Pronto." }
-    }
-
-    private fun call(key: String, messages: JSONArray): JSONObject {
+    private fun call(key: String, contents: JSONArray): JSONObject {
         val body = JSONObject()
-            .put("model", MODEL)
-            .put("max_tokens", 1024)
-            .put("system", SYSTEM)
-            .put("tools", Tools.definitions)
-            .put("messages", messages)
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", SYSTEM))))
+            .put("tools", JSONArray().put(JSONObject().put("functionDeclarations", declarations())))
+            .put("contents", contents)
         val req = Request.Builder()
-            .url("https://api.anthropic.com/v1/messages")
-            .header("x-api-key", key)
-            .header("anthropic-version", "2023-06-01")
+            .url("https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent")
+            .header("x-goog-api-key", key)
             .post(body.toString().toRequestBody("application/json".toMediaType()))
             .build()
         client.newCall(req).execute().use { r ->

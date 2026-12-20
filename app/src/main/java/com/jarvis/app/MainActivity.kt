@@ -30,9 +30,9 @@ class MainActivity : AppCompatActivity() {
 
         col.addView(TextView(this).apply { text = "JARVIS"; textSize = 28f })
 
-        col.addView(label("1. Chave da API Anthropic"))
+        col.addView(label("1. Chave da API Gemini (grátis, aistudio.google.com)"))
         val key = EditText(this).apply {
-            hint = "sk-ant-..."
+            hint = "AIza..."
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setText(Prefs.apiKey(this@MainActivity))
         }
