@@ -71,7 +71,7 @@ object Tools {
             "wait" -> { delay(input.optInt("seconds", 2).coerceIn(1, 10) * 1000L); "ok" }
             else -> "ERRO: ferramenta desconhecida."
         }
-        delay(900)
+        delay(500)
         val screen = JarvisAccessibilityService.instance?.snapshot() ?: "(acessibilidade desativada)"
         return "$result\n\nTELA ATUAL:\n$screen"
     }

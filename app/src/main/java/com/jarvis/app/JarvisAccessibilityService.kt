@@ -30,7 +30,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         val root = rootInActiveWindow ?: return "(tela indisponível)"
         val sb = StringBuilder("app: ${root.packageName}\n")
         walk(root, sb)
-        return sb.toString().take(7000)
+        return sb.toString().take(4500)
     }
 
     private fun walk(n: AccessibilityNodeInfo, sb: StringBuilder) {

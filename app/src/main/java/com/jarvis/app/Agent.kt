@@ -55,6 +55,7 @@ Regras:
         )
         try {
             repeat(MAX_STEPS) {
+                trimOldScreens(contents)
                 val resp = call(key, contents)
                 val content = resp.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")
                     ?: return@withContext "Não recebi resposta do Gemini."
@@ -90,11 +91,33 @@ Regras:
         }
     }
 
-    private fun call(key: String, contents: JSONArray): JSONObject {
+    /** Mantém só a tela mais recente no histórico: menos texto enviado = resposta bem mais rápida. */
+    private fun trimOldScreens(contents: JSONArray) {
+        var lastResult = -1
+        for (i in 0 until contents.length()) {
+            val parts = contents.getJSONObject(i).optJSONArray("parts") ?: continue
+            if (parts.length() > 0 && parts.getJSONObject(0).has("functionResponse")) lastResult = i
+        }
+        for (i in 0 until lastResult) {
+            val parts = contents.getJSONObject(i).optJSONArray("parts") ?: continue
+            for (j in 0 until parts.length()) {
+                val fr = parts.getJSONObject(j).optJSONObject("functionResponse") ?: continue
+                val r = fr.optJSONObject("response") ?: continue
+                val old = r.optString("result")
+                val cut = old.indexOf("TELA ATUAL:")
+                if (cut > 0) r.put("result", old.substring(0, cut).trim() + " (tela antiga omitida)")
+                else if (cut == 0) r.put("result", "(tela antiga omitida)")
+            }
+        }
+    }
+
+    private fun call(key: String, contents: JSONArray, fast: Boolean = true): JSONObject {
         val body = JSONObject()
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", SYSTEM))))
             .put("tools", JSONArray().put(JSONObject().put("functionDeclarations", declarations())))
             .put("contents", contents)
+        if (fast) body.put("generationConfig", JSONObject()
+            .put("thinkingConfig", JSONObject().put("thinkingBudget", 0)))
         val req = Request.Builder()
             .url("https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent")
             .header("x-goog-api-key", key)
@@ -102,7 +125,10 @@ Regras:
             .build()
         client.newCall(req).execute().use { r ->
             val text = r.body?.string().orEmpty()
-            if (!r.isSuccessful) throw RuntimeException("API ${r.code}: ${text.take(200)}")
+            if (!r.isSuccessful) {
+                if (fast && r.code == 400 && text.contains("hink")) return call(key, contents, false)
+                throw RuntimeException("API ${r.code}: ${text.take(200)}")
+            }
             return JSONObject(text)
         }
     }
