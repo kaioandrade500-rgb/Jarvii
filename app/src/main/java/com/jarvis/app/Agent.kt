@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit
 
 /** Cérebro do Jarvis: laço de agente com a API do Google Gemini (plano grátis) e uso de ferramentas. */
 object Agent {
-    private const val MODEL = "gemini-flash-latest"
+    private val MODELS = listOf("gemini-flash-latest", "gemini-2.5-flash", "gemini-2.5-flash-lite")
     private const val MAX_STEPS = 15
 
     private val client = OkHttpClient.Builder()
@@ -56,7 +56,7 @@ Regras:
         try {
             repeat(MAX_STEPS) {
                 trimOldScreens(contents)
-                val resp = call(key, contents)
+                val resp = callWithFallback(key, contents)
                 val content = resp.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")
                     ?: return@withContext "Não recebi resposta do Gemini."
                 val parts = content.optJSONArray("parts") ?: JSONArray()
@@ -87,6 +87,7 @@ Regras:
         } catch (e: Exception) {
             val m = e.message.orEmpty()
             if (m.startsWith("API 429")) "O limite grátis do Gemini foi atingido. Espere um minuto e tente de novo."
+            else if (m.startsWith("API 503")) "O Gemini está sobrecarregado agora. Tente de novo em instantes."
             else "Ocorreu um erro: $m"
         }
     }
@@ -111,7 +112,25 @@ Regras:
         }
     }
 
-    private fun call(key: String, contents: JSONArray, fast: Boolean = true): JSONObject {
+    /** Se um modelo estiver sobrecarregado (503/429/500), tenta o próximo; repete a rodada uma vez. */
+    private fun callWithFallback(key: String, contents: JSONArray): JSONObject {
+        var last: RuntimeException? = null
+        repeat(2) { round ->
+            for (m in MODELS) {
+                try {
+                    return call(key, contents, m)
+                } catch (e: RuntimeException) {
+                    val msg = e.message.orEmpty()
+                    if (msg.startsWith("API 503") || msg.startsWith("API 429") ||
+                        msg.startsWith("API 500") || msg.startsWith("API 404")) last = e else throw e
+                }
+            }
+            if (round == 0) Thread.sleep(2500)
+        }
+        throw last ?: RuntimeException("falha desconhecida")
+    }
+
+    private fun call(key: String, contents: JSONArray, model: String, fast: Boolean = true): JSONObject {
         val body = JSONObject()
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", SYSTEM))))
             .put("tools", JSONArray().put(JSONObject().put("functionDeclarations", declarations())))
@@ -119,14 +138,14 @@ Regras:
         if (fast) body.put("generationConfig", JSONObject()
             .put("thinkingConfig", JSONObject().put("thinkingBudget", 0)))
         val req = Request.Builder()
-            .url("https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent")
+            .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
             .header("x-goog-api-key", key)
             .post(body.toString().toRequestBody("application/json".toMediaType()))
             .build()
         client.newCall(req).execute().use { r ->
             val text = r.body?.string().orEmpty()
             if (!r.isSuccessful) {
-                if (fast && r.code == 400 && text.contains("hink")) return call(key, contents, false)
+                if (fast && r.code == 400 && text.contains("hink")) return call(key, contents, model, false)
                 throw RuntimeException("API ${r.code}: ${text.take(200)}")
             }
             return JSONObject(text)
