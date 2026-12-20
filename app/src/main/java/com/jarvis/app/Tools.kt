@@ -58,7 +58,9 @@ object Tools {
             "ERRO: o serviço de acessibilidade do Jarvis está desativado."
         } else when (name) {
             "read_screen" -> "ok"
-            "open_app" -> openApp(ctx, input.getString("name"))
+            "open_app" -> openApp(ctx, input.getString("name")).let {
+                if (it == "ok") "ok: o app foi aberto. NÃO chame open_app de novo; a tela abaixo já é a dele." else it
+            }
             "tap" -> flag(svc!!.tap(input.getInt("id")), "toque")
             "type_text" -> flag(
                 svc!!.typeText(input.getInt("id"), input.getString("text"), input.optBoolean("submit", false)),
@@ -71,7 +73,7 @@ object Tools {
             "wait" -> { delay(input.optInt("seconds", 2).coerceIn(1, 10) * 1000L); "ok" }
             else -> "ERRO: ferramenta desconhecida."
         }
-        delay(500)
+        delay(if (name == "open_app" || name == "open_url") 2000 else 500)
         val screen = JarvisAccessibilityService.instance?.snapshot() ?: "(acessibilidade desativada)"
         return "$result\n\nTELA ATUAL:\n$screen"
     }

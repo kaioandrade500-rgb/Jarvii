@@ -27,6 +27,7 @@ Regras:
 - Sua resposta final será LIDA EM VOZ ALTA: uma ou duas frases curtas em português do Brasil, sem markdown, sem emojis.
 - Para perguntas simples que não exigem controlar o celular, apenas responda.
 - Nunca conclua compras, pagamentos, transferências, envio de mensagens a terceiros ou exclusão de dados sem confirmação explícita do usuário: prepare a ação, pare e peça confirmação na resposta final.
+- Depois de open_app com sucesso o app JÁ está aberto: nunca abra o mesmo app de novo, apenas continue pela tela recebida (use wait se a tela parecer antiga).
 - Se algo falhar duas vezes, explique o problema ao usuário em vez de insistir."""
 
     private fun declarations(): JSONArray {
@@ -53,6 +54,7 @@ Regras:
             JSONObject().put("role", "user")
                 .put("parts", JSONArray().put(JSONObject().put("text", command)))
         )
+        var lastSig = ""
         try {
             repeat(MAX_STEPS) {
                 trimOldScreens(contents)
@@ -69,7 +71,14 @@ Regras:
                     val fc = p.optJSONObject("functionCall")
                     if (fc != null) {
                         val name = fc.getString("name")
-                        val out = Tools.execute(ctx, name, fc.optJSONObject("args") ?: JSONObject())
+                        val args = fc.optJSONObject("args") ?: JSONObject()
+                        val sig = name + args.toString()
+                        val out = if (sig == lastSig && name != "read_screen" && name != "wait") {
+                            "Você acabou de fazer exatamente isso. Não repita: siga para o próximo passo ou responda ao usuário."
+                        } else {
+                            Tools.execute(ctx, name, args)
+                        }
+                        lastSig = sig
                         results.put(
                             JSONObject().put(
                                 "functionResponse",
